@@ -1,0 +1,19 @@
+{
+  "name": "cloneforge",
+  "version": "1.0.0",
+  "main": "server.js",
+  "description": "Website Cloning SaaS Platform",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "cors": "^2.8.5",
+    "axios": "^1.6.2",
+    "cheerio": "^1.0.0-rc.12",
+    "jszip": "^3.10.1",
+    "archiver": "^6.0.1",
+    "uuid": "^9.0.0"
+  }
+}
