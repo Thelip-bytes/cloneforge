@@ -36,6 +36,7 @@ const elements = {
 
 // CORS Proxies (free services)
 const CORS_PROXIES = [
+    '/api/proxy?url=',
     'https://api.allorigins.win/raw?url=',
     'https://corsproxy.io/?',
     'https://proxy.cors.sh/'
@@ -140,6 +141,7 @@ function isValidUrl(string) {
 }
 
 // Main Cloning Function - REAL Website Cloning
+// Main Cloning Function - REAL Website Cloning (Server-Side)
 async function startCloning() {
     const url = elements.urlInput.value.trim();
 
@@ -160,95 +162,82 @@ async function startCloning() {
     // Show loading overlay
     elements.loadingOverlay.classList.add('active');
     showLoadingUI();
+    
+    // Update UI text for server mode
+    updateLoadingStep(0, 'Starting server job...', 'active');
+    updateLoadingStep(1, 'Browser navigating...', 'pending');
+    updateLoadingStep(2, 'Extracting assets...', 'pending');
+    updateLoadingStep(3, 'Creating project...', 'pending');
+    updateLoadingStep(4, 'Loading editor...', 'pending');
 
     try {
-        // Step 1: Fetch the main HTML
-        updateLoadingStep(0, 'Fetching website...', 'active');
-        const html = await fetchThroughProxy(url);
+        // Step 1: Start Server Job
+        const startRes = await fetch('/api/clone', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url })
+        }).then(r => r.json());
 
-        if (!html) {
-            throw new Error('Failed to fetch website');
+        if (startRes.error) throw new Error(startRes.error);
+        
+        const jobId = startRes.jobId;
+        AppState.jobId = jobId;
+        
+        // Poll for completion
+        let job = null;
+        while(true) {
+            await new Promise(r => setTimeout(r, 1000));
+            const statusRes = await fetch(`/api/status/${jobId}`).then(r => r.json());
+            
+            if (statusRes.error) throw new Error(statusRes.error);
+            job = statusRes;
+            
+            // Update UI based on progress
+            const p = job.progress || 0;
+            if (p < 10) {
+                 updateLoadingStep(0, 'Starting server job...', 'active');
+            } else if (p < 30) {
+                updateLoadingStep(0, 'Starting server job...', 'completed');
+                updateLoadingStep(1, 'Browser navigating...', 'active');
+            } else if (p < 60) {
+                updateLoadingStep(1, 'Browser navigating...', 'completed');
+                updateLoadingStep(2, 'Extracting assets...', 'active');
+            } else if (p < 90) {
+                updateLoadingStep(2, 'Extracting assets...', 'completed');
+                updateLoadingStep(3, 'Creating project...', 'active');
+            } else {
+                updateLoadingStep(3, 'Creating project...', 'completed');
+                updateLoadingStep(4, 'Finalizing...', 'active');
+            }
+            
+            if (job.status === 'completed') break;
+            if (job.status === 'failed') throw new Error(job.error || 'Clone failed on server');
         }
 
-        updateLoadingStep(0, 'Fetching website...', 'completed');
-        updateLoadingStep(1, 'Parsing HTML structure...', 'active');
+        updateLoadingStep(3, 'Finalizing...', 'completed');
+        updateLoadingStep(4, 'Fetching project files...', 'active');
 
-        // Step 2: Parse HTML and find all resources
-        const baseUrl = new URL(url);
-        const resources = parseHTMLResources(html, baseUrl);
+        // Step 2: Fetch Project Files
+        const filesRes = await fetch(`/api/job/${jobId}/files`).then(r => r.json());
+        if (filesRes.error) throw new Error(filesRes.error);
 
-        updateLoadingStep(1, 'Parsing HTML structure...', 'completed');
-        updateLoadingStep(2, 'Downloading assets...', 'active');
-
-        // Step 3: Download all assets
-        const downloadedAssets = await downloadAllAssets(resources, baseUrl);
-
-        updateLoadingStep(2, 'Downloading assets...', 'completed');
-        updateLoadingStep(3, 'Rewriting URLs...', 'active');
-
-        // Step 4: Rewrite HTML to use local assets
-        const rewrittenHtml = rewriteHtmlPaths(html, downloadedAssets, baseUrl);
-
-        updateLoadingStep(3, 'Rewriting URLs...', 'completed');
-        updateLoadingStep(4, 'Preparing editor...', 'active');
-
-        // Step 5: Create project files
-        const title = extractTitle(html) || baseUrl.hostname;
-        AppState.projectName = title;
-
-        AppState.files = {
-            'index.html': {
-                name: 'index.html',
-                type: 'html',
-                content: rewrittenHtml
-            },
-            'README.md': {
-                name: 'README.md',
-                type: 'markdown',
-                content: generateReadme(url, title, downloadedAssets)
-            }
-        };
-
-        // Add CSS files
-        Object.keys(downloadedAssets).forEach(pathname => {
-            const asset = downloadedAssets[pathname];
-            if (asset.type === 'css' && asset.localPath) {
-                const filename = asset.localPath.split('/').pop();
-                AppState.files[filename] = {
-                    name: filename,
-                    type: 'css',
-                    content: asset.content || `/* ${filename} */\n/* Downloaded from: ${pathname} */`
-                };
-            }
-        });
-
-        // Add JS files
-        Object.keys(downloadedAssets).forEach(pathname => {
-            const asset = downloadedAssets[pathname];
-            if (asset.type === 'js' && asset.localPath) {
-                const filename = asset.localPath.split('/').pop();
-                AppState.files[filename] = {
-                    name: filename,
-                    type: 'js',
-                    content: asset.content || `// ${filename}\n// Downloaded from: ${pathname}`
-                };
-            }
-        });
-
-        updateLoadingStep(4, 'Preparing editor...', 'completed');
+        AppState.files = filesRes.files;
+        AppState.projectName = filesRes.projectName || 'Cloned Website';
+        
+        updateLoadingStep(4, 'Loading editor...', 'completed');
 
         // Hide loading
-        await delay(500);
+        await new Promise(r => setTimeout(r, 500));
         elements.loadingOverlay.classList.remove('active');
         AppState.isCloning = false;
 
         // Show editor
         showEditorPage();
-        showToast(`Cloned successfully! ${Object.keys(downloadedAssets).length} assets downloaded`, 'success');
+        showToast('Cloned successfully on server!', 'success');
 
     } catch (error) {
         console.error('Cloning error:', error);
-        showToast(`Clone failed: ${error.message}. Try a simpler URL.`, 'error');
+        showToast(`Clone failed: ${error.message}`, 'error');
         elements.loadingOverlay.classList.remove('active');
         AppState.isCloning = false;
     }

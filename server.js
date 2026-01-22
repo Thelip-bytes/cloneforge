@@ -10,15 +10,46 @@ const cheerio = require('cheerio');
 const archiver = require('archiver');
 const path = require('path');
 const fs = require('fs');
-const { v4: uuidv4 } = require('uuid');
+const {
+    v4: uuidv4
+} = require('uuid');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
 
 // Middleware
 app.use(cors());
-app.use(express.json({ limit: '50mb' }));
+app.use(express.json({
+    limit: '50mb'
+}));
 app.use(express.static('public'));
+
+// Proxy endpoint to bypass CORS
+app.get('/api/proxy', async (req, res) => {
+    const {
+        url
+    } = req.query;
+    if (!url) return res.status(400).send('URL required');
+
+    try {
+        const response = await axios.get(url, {
+            responseType: 'arraybuffer',
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+            },
+            timeout: 30000
+        });
+
+        if (response.headers['content-type']) {
+            res.setHeader('Content-Type', response.headers['content-type']);
+        }
+
+        res.send(response.data);
+    } catch (error) {
+        // console.error(`Proxy error for ${url}:`, error.message);
+        res.status(500).send('Proxy failed: ' + error.message);
+    }
+});
 
 // Store for active cloning jobs
 const cloneJobs = new Map();
@@ -41,7 +72,9 @@ async function downloadFile(url, filepath) {
         // Ensure directory exists
         const dir = path.dirname(filepath);
         if (!fs.existsSync(dir)) {
-            fs.mkdirSync(dir, { recursive: true });
+            fs.mkdirSync(dir, {
+                recursive: true
+            });
         }
 
         fs.writeFileSync(filepath, response.data);
@@ -57,24 +90,24 @@ function getFilenameFromUrl(url, defaultExt = '') {
     try {
         const urlObj = new URL(url);
         let pathname = urlObj.pathname;
-        
+
         // Handle empty pathname or root
         if (!pathname || pathname === '/') {
             return `index${defaultExt}`;
         }
-        
+
         // Get last segment
         const segments = pathname.split('/').filter(s => s);
         let filename = segments[segments.length - 1] || `index${defaultExt}`;
-        
+
         // Add extension if missing
         if (!path.extname(filename) && defaultExt) {
             filename += defaultExt;
         }
-        
+
         // Sanitize filename
         filename = filename.replace(/[^a-zA-Z0-9.-]/g, '_');
-        
+
         return filename;
     } catch {
         return `file${defaultExt}`;
@@ -125,23 +158,23 @@ function getExtensionFromContentType(contentType) {
 // Utility: Make URL absolute
 function makeAbsoluteUrl(url, baseUrl) {
     if (!url) return null;
-    
+
     // Already absolute
     if (url.startsWith('http://') || url.startsWith('https://')) {
         return url;
     }
-    
+
     // Protocol relative
     if (url.startsWith('//')) {
         return 'https:' + url;
     }
-    
+
     // Root relative
     if (url.startsWith('/')) {
         const base = new URL(baseUrl);
         return `${base.protocol}//${base.host}${url}`;
     }
-    
+
     // Relative
     const base = new URL(baseUrl);
     const basePath = base.pathname.split('/').slice(0, -1).join('/');
@@ -150,19 +183,25 @@ function makeAbsoluteUrl(url, baseUrl) {
 
 // Clone endpoint
 app.post('/api/clone', async (req, res) => {
-    const { url } = req.body;
-    
+    const {
+        url
+    } = req.body;
+
     if (!url) {
-        return res.status(400).json({ error: 'URL is required' });
+        return res.status(400).json({
+            error: 'URL is required'
+        });
     }
-    
+
     // Validate URL
     try {
         new URL(url);
     } catch {
-        return res.status(400).json({ error: 'Invalid URL format' });
+        return res.status(400).json({
+            error: 'Invalid URL format'
+        });
     }
-    
+
     const jobId = uuidv4();
     const job = {
         id: jobId,
@@ -172,12 +211,15 @@ app.post('/api/clone', async (req, res) => {
         logs: [],
         startTime: Date.now()
     };
-    
+
     cloneJobs.set(jobId, job);
-    
+
     // Send immediate response with job ID
-    res.json({ jobId, message: 'Cloning started' });
-    
+    res.json({
+        jobId,
+        message: 'Cloning started'
+    });
+
     // Process in background
     processCloneJob(jobId, url);
 });
@@ -186,7 +228,9 @@ app.post('/api/clone', async (req, res) => {
 app.get('/api/status/:jobId', (req, res) => {
     const job = cloneJobs.get(req.params.jobId);
     if (!job) {
-        return res.status(404).json({ error: 'Job not found' });
+        return res.status(404).json({
+            error: 'Job not found'
+        });
     }
     res.json(job);
 });
@@ -195,23 +239,95 @@ app.get('/api/status/:jobId', (req, res) => {
 app.get('/api/download/:jobId', async (req, res) => {
     const job = cloneJobs.get(req.params.jobId);
     if (!job || job.status !== 'completed') {
-        return res.status(404).json({ error: 'Clone not ready' });
+        return res.status(404).json({
+            error: 'Clone not ready'
+        });
     }
-    
+
     const zipPath = path.join(__dirname, 'clones', `${jobId}.zip`);
     if (!fs.existsSync(zipPath)) {
-        return res.status(404).json({ error: 'ZIP file not found' });
+        return res.status(404).json({
+            error: 'ZIP file not found'
+        });
     }
-    
+
     const filename = `cloned-${new URL(job.url).hostname}.zip`;
     res.download(zipPath, filename);
 });
+
+// Serve cloned files for preview
+app.use('/clones', express.static(path.join(__dirname, 'temp')));
+
+// Get project files (for editor)
+app.get('/api/job/:jobId/files', async (req, res) => {
+    const { jobId } = req.params;
+    const job = cloneJobs.get(jobId);
+    
+    if (!job || job.status !== 'completed') {
+        return res.status(404).json({ error: 'Job not ready' });
+    }
+    
+    const projectDir = path.join(__dirname, 'temp', jobId);
+    
+    try {
+        const files = {};
+        
+        // Helper to process directory
+        function processDir(dir, baseDir) {
+            if (!fs.existsSync(dir)) return;
+            const items = fs.readdirSync(dir);
+            
+            items.forEach(item => {
+                const fullPath = path.join(dir, item);
+                const stat = fs.statSync(fullPath);
+                
+                if (stat.isDirectory()) {
+                    processDir(fullPath, baseDir);
+                } else {
+                    const relativePath = path.relative(baseDir, fullPath).replace(/\\/g, '/');
+                    const ext = path.extname(item);
+                    const type = getContentType(ext);
+                    
+                    // Only read text files for editor
+                    if (type.startsWith('text/') || type.includes('javascript') || type.includes('json') || type.includes('xml')) {
+                        files[relativePath] = {
+                            name: relativePath,
+                            type: getSimpleType(ext),
+                            content: fs.readFileSync(fullPath, 'utf8')
+                        };
+                    } else if (type.startsWith('image/')) {
+                        files[relativePath] = {
+                            name: relativePath,
+                            type: 'image',
+                            url: `/clones/${jobId}/${relativePath}`
+                        };
+                    }
+                }
+            });
+        }
+        
+        processDir(projectDir, projectDir);
+        res.json({ files, projectName: job.projectName });
+        
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to read project files: ' + error.message });
+    }
+});
+
+function getSimpleType(ext) {
+    if (['.html', '.htm'].includes(ext)) return 'html';
+    if (['.css'].includes(ext)) return 'css';
+    if (['.js', '.mjs'].includes(ext)) return 'js';
+    if (['.json'].includes(ext)) return 'json';
+    if (['.md'].includes(ext)) return 'markdown';
+    return 'text';
+}
 
 // Process cloning job
 async function processCloneJob(jobId, targetUrl) {
     const job = cloneJobs.get(jobId);
     if (!job) return;
-    
+
     function log(message, type = 'info') {
         const entry = {
             timestamp: new Date().toISOString(),
@@ -222,19 +338,23 @@ async function processCloneJob(jobId, targetUrl) {
         job.progress = Math.min(job.progress + 5, 95);
         console.log(`[${jobId.slice(0, 8)}] ${message}`);
     }
-    
+
     const baseUrlObj = new URL(targetUrl);
     const projectDir = path.join(__dirname, 'temp', jobId);
     const assetsDir = path.join(projectDir, 'assets');
     const clonesDir = path.join(__dirname, 'clones');
-    
+
     try {
         // Create directories
-        fs.mkdirSync(assetsDir, { recursive: true });
-        fs.mkdirSync(clonesDir, { recursive: true });
-        
+        fs.mkdirSync(assetsDir, {
+            recursive: true
+        });
+        fs.mkdirSync(clonesDir, {
+            recursive: true
+        });
+
         log('Initializing browser...');
-        
+
         // Dynamic import puppeteer
         let puppeteer;
         try {
@@ -244,9 +364,9 @@ async function processCloneJob(jobId, targetUrl) {
             await fallbackClone(jobId, targetUrl, projectDir, assetsDir, log);
             return;
         }
-        
+
         log('Launching headless browser...');
-        
+
         const browser = await puppeteer.launch({
             headless: 'new',
             args: [
@@ -258,24 +378,27 @@ async function processCloneJob(jobId, targetUrl) {
                 '--window-size=1920,1080'
             ]
         });
-        
+
         log('Navigating to page...');
-        
+
         const page = await browser.newPage();
-        
+
         // Set viewport
-        await page.setViewport({ width: 1920, height: 1080 });
-        
+        await page.setViewport({
+            width: 1920,
+            height: 1080
+        });
+
         // Set user agent
         await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
-        
+
         // Navigate with retry
         let retries = 3;
         while (retries > 0) {
             try {
-                await page.goto(targetUrl, { 
+                await page.goto(targetUrl, {
                     waitUntil: 'networkidle2',
-                    timeout: 60000 
+                    timeout: 60000
                 });
                 break;
             } catch (e) {
@@ -285,30 +408,30 @@ async function processCloneJob(jobId, targetUrl) {
                 await new Promise(r => setTimeout(r, 2000));
             }
         }
-        
+
         log('Page loaded, extracting content...');
-        
+
         // Get rendered HTML
         const html = await page.content();
         job.progress = 30;
-        
+
         // Get page title
         const title = await page.title();
         job.projectName = title || 'Cloned Website';
-        
+
         log('Parsing HTML and extracting assets...');
-        
+
         // Parse HTML with Cheerio
         const $ = cheerio.load(html, {
             decodeEntities: true,
             lowerCaseTags: false,
             lowerCaseAttributes: false
         });
-        
+
         // Track downloaded assets
         const downloadedAssets = new Map();
         const usedFilenames = new Set();
-        
+
         // Helper to get unique filename
         function getUniqueFilename(baseName) {
             let filename = baseName;
@@ -322,36 +445,36 @@ async function processCloneJob(jobId, targetUrl) {
             usedFilenames.add(filename);
             return filename;
         }
-        
+
         // Download and rewrite function
         async function processAsset(element, attr, defaultExt, isCssUrl = false) {
             let originalUrl = $(element).attr(attr);
-            
+
             if (!originalUrl) return;
-            
+
             // Skip data URIs and external CDNs we don't want to download
             if (originalUrl.startsWith('data:')) return;
             if (originalUrl.startsWith('mailto:')) return;
             if (originalUrl.startsWith('tel:')) return;
-            
+
             // Skip external CDN links (optional)
             const urlObj = new URL(originalUrl, targetUrl);
-            if (urlObj.hostname !== baseUrlObj.hostname && 
-                !originalUrl.startsWith('/') && 
+            if (urlObj.hostname !== baseUrlObj.hostname &&
+                !originalUrl.startsWith('/') &&
                 !originalUrl.startsWith('./')) {
                 return;
             }
-            
+
             const absoluteUrl = makeAbsoluteUrl(originalUrl, targetUrl);
             if (!absoluteUrl) return;
-            
+
             // Check if already downloaded
             if (downloadedAssets.has(absoluteUrl)) {
                 const localPath = downloadedAssets.get(absoluteUrl);
                 $(element).attr(attr, localPath);
                 return;
             }
-            
+
             // Determine filename
             let ext = path.extname(new URL(absoluteUrl).pathname) || defaultExt;
             if (isCssUrl) {
@@ -366,28 +489,28 @@ async function processCloneJob(jobId, targetUrl) {
                     }
                 }
             }
-            
+
             const filename = getUniqueFilename(getFilenameFromUrl(absoluteUrl, ext));
             const localPath = `./assets/${filename}`;
             const filepath = path.join(assetsDir, filename);
-            
+
             // Download
             const success = await downloadFile(absoluteUrl, filepath);
-            
+
             if (success) {
                 downloadedAssets.set(absoluteUrl, localPath);
                 $(element).attr(attr, localPath);
                 log(`Downloaded: ${filename}`);
             }
         }
-        
+
         // Process stylesheets
         log('Processing stylesheets...');
         const stylesheets = [];
         $('link[rel="stylesheet"]').each(async (i, el) => {
             await processAsset(el, 'href', '.css');
         });
-        
+
         // Process inline styles (background images, etc.)
         log('Processing inline styles...');
         $('*[style]').each((i, el) => {
@@ -396,61 +519,61 @@ async function processCloneJob(jobId, targetUrl) {
                 const newStyle = style.replace(/url\(['"]?([^'")]+)['"]?\)/g, (match, url) => {
                     const absoluteUrl = makeAbsoluteUrl(url, targetUrl);
                     if (!absoluteUrl) return match;
-                    
+
                     const ext = path.extname(new URL(absoluteUrl).pathname) || '.png';
                     const filename = getUniqueFilename(getFilenameFromUrl(absoluteUrl, ext));
                     const localPath = `./assets/${filename}`;
                     const filepath = path.join(assetsDir, filename);
-                    
+
                     downloadFile(absoluteUrl, filepath).then(success => {
                         if (success) {
                             downloadedAssets.set(absoluteUrl, localPath);
                             log(`Downloaded style asset: ${filename}`);
                         }
                     });
-                    
+
                     return `url('${localPath}')`;
                 });
                 $(el).attr('style', newStyle);
             }
         });
-        
+
         // Process scripts
         log('Processing JavaScript files...');
         $('script[src]').each(async (i, el) => {
             await processAsset(el, 'src', '.js');
         });
-        
+
         // Process images
         log('Processing images...');
         $('img[src]').each(async (i, el) => {
             await processAsset(el, 'src', '.png');
         });
-        
+
         // Process video/audio sources
         $('video[src], audio[src], source[src]').each(async (i, el) => {
             await processAsset(el, 'src', '.mp4');
         });
-        
+
         // Process iframes
         $('iframe[src]').each(async (i, el) => {
             await processAsset(el, 'src', '.html');
         });
-        
+
         // Process object/embed tags
         $('object[data], embed[src]').each(async (i, el) => {
             await processAsset(el, 'data' in el.attribs ? 'data' : 'src', '.swf');
         });
-        
+
         job.progress = 60;
-        
+
         // Wait for downloads to complete
         log('Waiting for asset downloads to complete...');
         await new Promise(r => setTimeout(r, 3000));
-        
+
         // Fix relative URLs in HTML
         log('Rewriting relative URLs...');
-        
+
         // Update any remaining relative paths
         $('a[href], area[href]').each((i, el) => {
             let href = $(el).attr('href');
@@ -461,37 +584,41 @@ async function processCloneJob(jobId, targetUrl) {
                 $(el).attr('href', href);
             }
         });
-        
+
         job.progress = 80;
-        
+
         // Add base tag to help with relative URLs
         $('head').prepend(`<base href="${targetUrl}">\n`);
-        
+
         log('Creating ZIP file...');
-        
+
         // Save HTML
         const htmlPath = path.join(projectDir, 'index.html');
         fs.writeFileSync(htmlPath, $.html());
-        
+
         // Create ZIP
         const zipPath = path.join(clonesDir, `${jobId}.zip`);
         await createZip(projectDir, zipPath);
-        
+
         job.progress = 100;
         job.status = 'completed';
         job.downloadUrl = `/api/download/${jobId}`;
         job.assetsCount = downloadedAssets.size;
         job.endTime = Date.now();
         job.duration = job.endTime - job.startTime;
-        
+
         log(`Clone complete! ${downloadedAssets.size} assets downloaded`, 'success');
-        
+
         // Close browser
         await browser.close();
-        
+
         // Clean up temp files
-        fs.rmSync(projectDir, { recursive: true, force: true });
-        
+        // Clean up temp files
+        // fs.rmSync(projectDir, {
+        //     recursive: true,
+        //     force: true
+        // });
+
     } catch (error) {
         log(`Error: ${error.message}`, 'error');
         job.status = 'failed';
@@ -504,29 +631,29 @@ async function processCloneJob(jobId, targetUrl) {
 async function fallbackClone(jobId, targetUrl, projectDir, assetsDir, log) {
     const job = cloneJobs.get(jobId);
     const baseUrlObj = new URL(targetUrl);
-    
+
     try {
         log('Fetching main page...');
-        
+
         const response = await axios.get(targetUrl, {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
             },
             timeout: 30000
         });
-        
+
         const html = response.data;
         const $ = cheerio.load(html);
-        
+
         // Set page title
         const title = $('title').text() || 'Cloned Website';
         job.projectName = title;
-        
+
         log('Extracting and downloading assets...');
-        
+
         const downloadedAssets = new Map();
         const usedFilenames = new Set();
-        
+
         function getUniqueFilename(baseName) {
             let filename = baseName;
             let counter = 1;
@@ -539,7 +666,7 @@ async function fallbackClone(jobId, targetUrl, projectDir, assetsDir, log) {
             usedFilenames.add(filename);
             return filename;
         }
-        
+
         // Download stylesheets
         $('link[rel="stylesheet"]').each(async (i, el) => {
             const href = $(el).attr('href');
@@ -557,7 +684,7 @@ async function fallbackClone(jobId, targetUrl, projectDir, assetsDir, log) {
                 }
             }
         });
-        
+
         // Download scripts
         $('script[src]').each(async (i, el) => {
             const src = $(el).attr('src');
@@ -575,7 +702,7 @@ async function fallbackClone(jobId, targetUrl, projectDir, assetsDir, log) {
                 }
             }
         });
-        
+
         // Download images
         $('img[src]').each(async (i, el) => {
             const src = $(el).attr('src');
@@ -593,32 +720,38 @@ async function fallbackClone(jobId, targetUrl, projectDir, assetsDir, log) {
                 }
             }
         });
-        
+
         // Wait for downloads
         await new Promise(r => setTimeout(r, 2000));
-        
+
         // Save HTML
         const htmlPath = path.join(projectDir, 'index.html');
         fs.writeFileSync(htmlPath, $.html());
-        
+
         // Create ZIP
         const clonesDir = path.join(__dirname, 'clones');
-        fs.mkdirSync(clonesDir, { recursive: true });
+        fs.mkdirSync(clonesDir, {
+            recursive: true
+        });
         const zipPath = path.join(clonesDir, `${jobId}.zip`);
         await createZip(projectDir, zipPath);
-        
+
         job.status = 'completed';
         job.downloadUrl = `/api/download/${jobId}`;
         job.assetsCount = downloadedAssets.size;
         job.progress = 100;
         job.endTime = Date.now();
         job.duration = job.endTime - job.startTime;
-        
+
         log(`Clone complete! ${downloadedAssets.size} assets downloaded`, 'success');
-        
+
         // Clean up
-        fs.rmSync(projectDir, { recursive: true, force: true });
-        
+        // Clean up
+        // fs.rmSync(projectDir, {
+        //     recursive: true,
+        //     force: true
+        // });
+
     } catch (error) {
         log(`Error: ${error.message}`, 'error');
         job.status = 'failed';
@@ -630,18 +763,20 @@ async function fallbackClone(jobId, targetUrl, projectDir, assetsDir, log) {
 async function createZip(sourceDir, outputPath) {
     return new Promise((resolve, reject) => {
         const archive = archiver('zip', {
-            zlib: { level: 9 }
+            zlib: {
+                level: 9
+            }
         });
-        
+
         const output = fs.createWriteStream(outputPath);
-        
+
         output.on('close', () => {
             console.log(`ZIP created: ${outputPath} (${archive.pointer()} bytes)`);
             resolve();
         });
-        
+
         output.on('error', reject);
-        
+
         archive.pipe(output);
         archive.directory(sourceDir, false);
         archive.finalize();
@@ -650,8 +785,8 @@ async function createZip(sourceDir, outputPath) {
 
 // Health check
 app.get('/api/health', (req, res) => {
-    res.json({ 
-        status: 'ok', 
+    res.json({
+        status: 'ok',
         uptime: process.uptime(),
         timestamp: new Date().toISOString()
     });
