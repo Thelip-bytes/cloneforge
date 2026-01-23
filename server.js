@@ -1,6 +1,6 @@
 /**
- * CloneForge - Website Cloning Server
- * Real web scraping with Puppeteer and asset extraction
+ * CloneForge - Complete Server-Side Website Cloning Platform
+ * Advanced web scraping with Puppeteer and comprehensive asset extraction
  */
 
 const express = require('express');
@@ -8,6 +8,7 @@ const cors = require('cors');
 const axios = require('axios');
 const cheerio = require('cheerio');
 const archiver = require('archiver');
+const puppeteer = require('puppeteer');
 const path = require('path');
 const fs = require('fs');
 const {
@@ -53,6 +54,9 @@ app.get('/api/proxy', async (req, res) => {
 
 // Store for active cloning jobs
 const cloneJobs = new Map();
+
+// Store for saved templates
+const templates = new Map();
 
 // Utility: Download file
 async function downloadFile(url, filepath) {
@@ -255,6 +259,126 @@ app.get('/api/download/:jobId', async (req, res) => {
     res.download(zipPath, filename);
 });
 
+// Save as template endpoint
+app.post('/api/save-template/:jobId', async (req, res) => {
+    const { jobId } = req.params;
+    const { name, description } = req.body;
+    
+    const job = cloneJobs.get(jobId);
+    if (!job || job.status !== 'completed') {
+        return res.status(404).json({ error: 'Job not ready or not found' });
+    }
+
+    const templateId = uuidv4();
+    const templateDir = path.join(__dirname, 'templates', templateId);
+    const sourceDir = path.join(__dirname, 'temp', jobId);
+
+    try {
+        // Copy the cloned project to templates directory
+        if (!fs.existsSync(templateDir)) {
+            fs.mkdirSync(templateDir, { recursive: true });
+        }
+
+        // Copy all files
+        function copyDir(src, dest) {
+            const items = fs.readdirSync(src);
+            items.forEach(item => {
+                const srcPath = path.join(src, item);
+                const destPath = path.join(dest, item);
+                const stat = fs.statSync(srcPath);
+                
+                if (stat.isDirectory()) {
+                    fs.mkdirSync(destPath, { recursive: true });
+                    copyDir(srcPath, destPath);
+                } else {
+                    fs.copyFileSync(srcPath, destPath);
+                }
+            });
+        }
+
+        copyDir(sourceDir, templateDir);
+
+        const template = {
+            id: templateId,
+            name: name || job.projectName || 'Unnamed Template',
+            description: description || `Template cloned from ${job.url}`,
+            originalUrl: job.url,
+            createdAt: new Date().toISOString(),
+            assetsCount: job.assetsCount,
+            directory: templateDir
+        };
+
+        templates.set(templateId, template);
+
+        res.json({
+            templateId,
+            message: 'Template saved successfully',
+            template
+        });
+
+    } catch (error) {
+        console.error('Error saving template:', error);
+        res.status(500).json({ error: 'Failed to save template' });
+    }
+});
+
+// Get all templates
+app.get('/api/templates', (req, res) => {
+    const templateList = Array.from(templates.values()).map(t => ({
+        id: t.id,
+        name: t.name,
+        description: t.description,
+        originalUrl: t.originalUrl,
+        createdAt: t.createdAt,
+        assetsCount: t.assetsCount
+    }));
+    res.json(templateList);
+});
+
+// Download template
+app.get('/api/template/:templateId/download', (req, res) => {
+    const template = templates.get(req.params.templateId);
+    if (!template) {
+        return res.status(404).json({ error: 'Template not found' });
+    }
+
+    const zipPath = path.join(__dirname, 'templates', `${template.id}.zip`);
+    
+    // Create ZIP if it doesn't exist
+    if (!fs.existsSync(zipPath)) {
+        createZip(template.directory, zipPath).catch(console.error);
+        return res.status(202).json({ message: 'ZIP creation in progress, try again shortly' });
+    }
+
+    const filename = `${template.name.replace(/[^a-zA-Z0-9]/g, '_')}.zip`;
+    res.download(zipPath, filename);
+});
+
+// Delete template
+app.delete('/api/template/:templateId', (req, res) => {
+    const template = templates.get(req.params.templateId);
+    if (!template) {
+        return res.status(404).json({ error: 'Template not found' });
+    }
+
+    try {
+        // Remove directory
+        fs.rmSync(template.directory, { recursive: true, force: true });
+        
+        // Remove ZIP if exists
+        const zipPath = path.join(__dirname, 'templates', `${template.id}.zip`);
+        if (fs.existsSync(zipPath)) {
+            fs.unlinkSync(zipPath);
+        }
+        
+        templates.delete(req.params.templateId);
+        res.json({ message: 'Template deleted successfully' });
+    } catch (error) {
+        console.error('Error deleting template:', error);
+        res.status(500).json({ error: 'Failed to delete template' });
+    }
+});
+
 // Serve cloned files for preview
 app.use('/clones', express.static(path.join(__dirname, 'temp')));
 
@@ -354,16 +478,6 @@ async function processCloneJob(jobId, targetUrl) {
         });
 
         log('Initializing browser...');
-
-        // Dynamic import puppeteer
-        let puppeteer;
-        try {
-            puppeteer = require('puppeteer');
-        } catch (e) {
-            log('Puppeteer not available, using fallback method', 'warning');
-            await fallbackClone(jobId, targetUrl, projectDir, assetsDir, log);
-            return;
-        }
 
         log('Launching headless browser...');
 
@@ -627,137 +741,6 @@ async function processCloneJob(jobId, targetUrl) {
     }
 }
 
-// Fallback method without Puppeteer
-async function fallbackClone(jobId, targetUrl, projectDir, assetsDir, log) {
-    const job = cloneJobs.get(jobId);
-    const baseUrlObj = new URL(targetUrl);
-
-    try {
-        log('Fetching main page...');
-
-        const response = await axios.get(targetUrl, {
-            headers: {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-            },
-            timeout: 30000
-        });
-
-        const html = response.data;
-        const $ = cheerio.load(html);
-
-        // Set page title
-        const title = $('title').text() || 'Cloned Website';
-        job.projectName = title;
-
-        log('Extracting and downloading assets...');
-
-        const downloadedAssets = new Map();
-        const usedFilenames = new Set();
-
-        function getUniqueFilename(baseName) {
-            let filename = baseName;
-            let counter = 1;
-            while (usedFilenames.has(filename)) {
-                const ext = path.extname(baseName);
-                const name = path.basename(baseName, ext);
-                filename = `${name}-${counter}${ext}`;
-                counter++;
-            }
-            usedFilenames.add(filename);
-            return filename;
-        }
-
-        // Download stylesheets
-        $('link[rel="stylesheet"]').each(async (i, el) => {
-            const href = $(el).attr('href');
-            if (href) {
-                const absoluteUrl = makeAbsoluteUrl(href, targetUrl);
-                if (absoluteUrl && new URL(absoluteUrl).hostname === baseUrlObj.hostname) {
-                    const filename = getUniqueFilename(getFilenameFromUrl(absoluteUrl, '.css'));
-                    const filepath = path.join(assetsDir, filename);
-                    const success = await downloadFile(absoluteUrl, filepath);
-                    if (success) {
-                        $(el).attr('href', `./assets/${filename}`);
-                        downloadedAssets.set(absoluteUrl, `./assets/${filename}`);
-                        log(`Downloaded: ${filename}`);
-                    }
-                }
-            }
-        });
-
-        // Download scripts
-        $('script[src]').each(async (i, el) => {
-            const src = $(el).attr('src');
-            if (src) {
-                const absoluteUrl = makeAbsoluteUrl(src, targetUrl);
-                if (absoluteUrl && new URL(absoluteUrl).hostname === baseUrlObj.hostname) {
-                    const filename = getUniqueFilename(getFilenameFromUrl(absoluteUrl, '.js'));
-                    const filepath = path.join(assetsDir, filename);
-                    const success = await downloadFile(absoluteUrl, filepath);
-                    if (success) {
-                        $(el).attr('src', `./assets/${filename}`);
-                        downloadedAssets.set(absoluteUrl, `./assets/${filename}`);
-                        log(`Downloaded: ${filename}`);
-                    }
-                }
-            }
-        });
-
-        // Download images
-        $('img[src]').each(async (i, el) => {
-            const src = $(el).attr('src');
-            if (src) {
-                const absoluteUrl = makeAbsoluteUrl(src, targetUrl);
-                if (absoluteUrl && new URL(absoluteUrl).hostname === baseUrlObj.hostname) {
-                    const filename = getUniqueFilename(getFilenameFromUrl(absoluteUrl, '.png'));
-                    const filepath = path.join(assetsDir, filename);
-                    const success = await downloadFile(absoluteUrl, filepath);
-                    if (success) {
-                        $(el).attr('src', `./assets/${filename}`);
-                        downloadedAssets.set(absoluteUrl, `./assets/${filename}`);
-                        log(`Downloaded: ${filename}`);
-                    }
-                }
-            }
-        });
-
-        // Wait for downloads
-        await new Promise(r => setTimeout(r, 2000));
-
-        // Save HTML
-        const htmlPath = path.join(projectDir, 'index.html');
-        fs.writeFileSync(htmlPath, $.html());
-
-        // Create ZIP
-        const clonesDir = path.join(__dirname, 'clones');
-        fs.mkdirSync(clonesDir, {
-            recursive: true
-        });
-        const zipPath = path.join(clonesDir, `${jobId}.zip`);
-        await createZip(projectDir, zipPath);
-
-        job.status = 'completed';
-        job.downloadUrl = `/api/download/${jobId}`;
-        job.assetsCount = downloadedAssets.size;
-        job.progress = 100;
-        job.endTime = Date.now();
-        job.duration = job.endTime - job.startTime;
-
-        log(`Clone complete! ${downloadedAssets.size} assets downloaded`, 'success');
-
-        // Clean up
-        // Clean up
-        // fs.rmSync(projectDir, {
-        //     recursive: true,
-        //     force: true
-        // });
-
-    } catch (error) {
-        log(`Error: ${error.message}`, 'error');
-        job.status = 'failed';
-        job.error = error.message;
-    }
-}
 
 // Create ZIP file
 async function createZip(sourceDir, outputPath) {

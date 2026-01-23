@@ -19,23 +19,17 @@
                 </svg>
                 <span>CloneForge</span>
             </div>
-            <div class="nav-links">
-                <a href="#features">Features</a>
-                <a href="#how-it-works">How It Works</a>
-                <a href="#pricing">Pricing</a>
-            </div>
             <div class="nav-actions">
-                <button class="btn btn-ghost">Sign In</button>
-                <button class="btn btn-primary">Get Started</button>
+                <button id="view-templates-btn" class="btn btn-ghost">My Templates</button>
             </div>
         </nav>
 
         <section class="hero">
             <div class="hero-content">
-                <h1>Clone Any Website<br><span class="gradient-text">In Seconds</span></h1>
+                <h1>Clone Any Website<br><span class="gradient-text">Server-Side</span></h1>
                 <p class="hero-subtitle">
-                    Transform any URL into editable, production-ready code.
-                    Perfect for designers, developers, and marketers.
+                    Powerful server-side website cloning with Puppeteer.
+                    No CORS restrictions, complete asset extraction.
                 </p>
                 <div class="url-input-container">
                     <div class="url-input-wrapper">
@@ -46,55 +40,109 @@
                         </svg>
                         <input type="text" id="url-input" placeholder="Enter website URL (e.g., https://example.com)" />
                         <button id="clone-btn" class="btn btn-primary">
-                            <span class="btn-text">Clone Website</span>
-                            <span class="btn-loading" style="display: none;">
-                                <svg class="spinner" viewBox="0 0 24 24">
-                                    <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" fill="none" stroke-dasharray="31.4 31.4"/>
-                                </svg>
-                            </span>
+                            <span>Clone Website</span>
                         </button>
                     </div>
-                    <p class="input-hint">Try it now - it's free!</p>
-                </div>
-                <div class="hero-stats">
-                    <div class="stat">
-                        <span class="stat-value">10K+</span>
-                        <span class="stat-label">Websites Cloned</span>
-                    </div>
-                    <div class="stat">
-                        <span class="stat-value">50K+</span>
-                        <span class="stat-label">Happy Users</span>
-                    </div>
-                    <div class="stat">
-                        <span class="stat-value">99.9%</span>
-                        <span class="stat-label">Success Rate</span>
-                    </div>
+                    <p class="input-hint">Powered by Puppeteer - No CORS issues!</p>
                 </div>
             </div>
-            <div class="hero-visual">
-                <div class="browser-mockup">
-                    <div class="browser-header">
-                        <div class="browser-dots">
-                            <span></span><span></span><span></span>
-                        </div>
-                        <div class="browser-url-bar">https://example.com</div>
+        </section>
+    </div>
+
+    <!-- Results Page -->
+    <div id="results-page" class="page hidden">
+        <nav class="navbar">
+            <div class="logo">
+                <svg class="logo-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                    <path d="M2 17l10 5 10-5"/>
+                    <path d="M2 12l10 5 10-5"/>
+                </svg>
+                <span>CloneForge</span>
+            </div>
+            <div class="nav-actions">
+                <button id="back-to-home-btn" class="btn btn-ghost">← Back</button>
+            </div>
+        </nav>
+
+        <section class="results-section">
+            <div class="results-card">
+                <h2 id="results-title">Cloning Complete!</h2>
+                <div class="results-info">
+                    <div class="info-item">
+                        <span class="label">Source URL:</span>
+                        <span id="results-url" class="value">-</span>
                     </div>
-                    <div class="browser-content">
-                        <div class="code-preview">
-                            <div class="code-line"><span class="keyword">&lt;div</span> <span class="attr">class</span>=<span class="string">"hero"</span><span class="keyword">&gt;</span></div>
-                            <div class="code-line indent-1"><span class="keyword">&lt;h1&gt;</span><span class="text">Welcome to CloneForge</span><span class="keyword">&lt;/h1&gt;</span></div>
-                            <div class="code-line indent-1"><span class="keyword">&lt;p&gt;</span><span class="text">Your website is ready!</span><span class="keyword">&lt;/p&gt;</span></div>
-                            <div class="code-line"><span class="keyword">&lt;/div&gt;</span></div>
-                        </div>
+                    <div class="info-item">
+                        <span class="label">Assets Downloaded:</span>
+                        <span id="results-assets" class="value">-</span>
+                    </div>
+                    <div class="info-item">
+                        <span class="label">Duration:</span>
+                        <span id="results-duration" class="value">-</span>
+                    </div>
+                </div>
+                <div class="results-actions">
+                    <button id="download-btn" class="btn btn-primary">Download ZIP</button>
+                    <div class="template-save">
+                        <input type="text" id="template-name-input" placeholder="Template name" />
+                        <input type="text" id="template-desc-input" placeholder="Description (optional)" />
+                        <button id="save-template-btn" class="btn btn-secondary">Save as Template</button>
                     </div>
                 </div>
             </div>
         </section>
+    </div>
 
-        <section id="features" class="features">
-            <h2 class="section-title">Why Choose CloneForge?</h2>
-            <div class="features-grid">
-                <div class="feature-card">
+    <!-- Templates Page -->
+    <div id="templates-page" class="page hidden">
+        <nav class="navbar">
+            <div class="logo">
+                <svg class="logo-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                    <path d="M2 17l10 5 10-5"/>
+                    <path d="M2 12l10 5 10-5"/>
+                </svg>
+                <span>CloneForge - Templates</span>
+            </div>
+            <div class="nav-actions">
+                <button id="back-from-templates-btn" class="btn btn-ghost">← Back</button>
+            </div>
+        </nav>
+
+        <section class="templates-section">
+            <h2>Your Saved Templates</h2>
+            <div id="templates-list" class="templates-grid">
+                <!-- Templates will be loaded here -->
+            </div>
+        </section>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="loading-overlay hidden">
+        <div class="loading-content">
+            <div class="loading-spinner">
+                <svg viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" fill="none" stroke-dasharray="31.4 31.4">
+                        <animateTransform attributeName="transform" attributeType="XML" type="rotate" from="0 12 12" to="360 12 12" dur="1s" repeatCount="indefinite"/>
+                    </circle>
+                </svg>
+            </div>
+            <h3>Cloning Website...</h3>
+            <div class="progress-container">
+                <div id="progress-bar" class="progress-bar"></div>
+                <div id="progress-text" class="progress-text">0%</div>
+            </div>
+            <div id="logs-container" class="logs-container"></div>
+        </div>
+    </div>
+
+    <!-- Toast Container -->
+    <div id="toast-container" class="toast-container"></div>
+
+    <script src="js/app.js"></script>
+</body>
+</html>
                     <div class="feature-icon">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <polyline points="16 18 22 12 16 6"/>
